@@ -39,9 +39,9 @@ std:
   {{id=id; f=f; s=s}}
 
 fundef:
-  | p = boption(PUB); FN; name=IDENT; LPAR; args = separated_list(COMMA, param);
+  | p = boption(PUB); FN; name=IDENT; LPAR; params = separated_list(COMMA, param);
   RPAR; typ=typ; body=block
-    {{name=name; args=args; body=body; typ=typ; public=p}}
+    {{name=name; params=params; body=body; typ=typ; public=p}}
 
 param:
   | name=IDENT; COLON; typ=typ

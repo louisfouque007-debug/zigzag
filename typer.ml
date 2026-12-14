@@ -49,7 +49,7 @@ and tparam = {
 
 and tdef = {
   name   : string;
-  args   : tparam list; (* arguments *)
+  params : tparam list; (* arguments *)
   body   : tstmt list;
   typ    : typ;
   public : bool; }
@@ -72,6 +72,11 @@ let typ_of_str s =
   else raise (Typing_error "invalid type")
 
 
+let rec check_args params args =
+  match params, args with
+  | [], _ | _, [] -> raise (Failure "")
+  | p::params, a::args -> (check_args params args) && p.typ = a.typ
+
 let rec typing (f:file) = 
   { std = {id = f.std.id; f = f.std.f; s = f.std.s};
        defs = snd (type_defs Strmap.empty f.defs)}
@@ -84,19 +89,19 @@ and type_defs env l =
       env, d::l
 
 and typing_def env d = 
-  let env, args = typing_args env d.args in
+  let env, params = typing_params env d.params in
   let env, body = typing_block env d.body in
   env, { name   = d.name;
-         args   = args;
+         params = params;
          body   = body;
          typ    = typ_of_str d.typ;
          public = d.public } 
 
-and typing_args env l =
+and typing_params env l =
   match l with
   | [] -> env, []
   | param::l -> let env = Strmap.add param.name 0 env in
-                let env, l = typing_args env l in
+                let env, l = typing_params env l in
                 env, {name = param.name; typ = typ_of_str param.typ}::l
 
 and typing_block env l =
@@ -132,27 +137,78 @@ and typing_expr env e =
                      | None -> raise (Typing_error "this variable is initialised nowhere")
                      | Some t -> t}
   | Ebinop (op, e1, e2) -> begin
+      let e1 = typing_expr env e1 in
+      let e2 = typing_expr env e2 in
       match op with
       | And | Or ->
         if e1.typ <> Tbool || e2.typ <> Tbool then
           raise (Typing_error "boolean operator applied to nonboolean inputs")
         else {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tbool}
-      | Eq | Neq ->
-        if (e1.typ = Tbool && e2.typ = Tbool) then
-          {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tbool}
-        else if (e1.typ = Tint && e2.typ = Tint) then
-          {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tint}
-        else if (e1.typ = Ti64 && e2.typ = Tint) ||
-                (e1.typ = Tint && e2.typ = Ti64) ||
-                (e1.typ = Ti64 && e2.typ = Ti64) ||
-                (e1.typ = Tu64 && e2.typ = Tint) ||
-                (e1.typ = Tint && e2.typ = Tu64) ||
-                (e1.typ = Tu64 && e2.typ = Tu64) then
-          {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tbool}
-        else raise (Typing_error ("binary operator applied to incompatible types"))
-      | _ -> (*TODO*)
-
+      | Eq | Neq | Lte | Lt | Gte | Gt -> begin
+        match e1.desc, e2.desc with
+        (* évaluation partielle *)
+        | Tconst i, Tconst j ->
+          if      op = Eq  then {desc = Tvar (if i =  j then "true" else "false"); typ = Tbool}
+          else if op = Neq then {desc = Tvar (if i <> j then "true" else "false"); typ = Tbool}
+          else if op = Lte then {desc = Tvar (if i <= j then "true" else "false"); typ = Tbool}
+          else if op = Lt  then {desc = Tvar (if i <  j then "true" else "false"); typ = Tbool}
+          else if op = Gte then {desc = Tvar (if i >= j then "true" else "false"); typ = Tbool}
+          else if op = Gt  then {desc = Tvar (if i >  j then "true" else "false"); typ = Tbool}
+        | Tvar v1, Tvar v2 when (v1 = "true" || v1 = "false") &&
+                                (v2 = "true" || v2 = "false") &&
+                                (op = Eq || op = Neq) -> 
+                                if op = Eq then {desc = Tvar (if v1 = v2 then "true" else "false"); typ = Tbool}
+                                           else {desc = Tvar (if v1 = v2 then "false" else "true"); typ = Tbool}
+        | _ -> 
+          if (e1.typ = Tbool && e2.typ = Tbool && (op = Eq || op = Neq)) then
+            {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tbool}
+          else if (e1.typ = Tint && e2.typ = Tint) then
+            {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tint}
+          else if (e1.typ = Ti64 && e2.typ = Tint) ||
+                  (e1.typ = Tint && e2.typ = Ti64) ||
+                  (e1.typ = Ti64 && e2.typ = Ti64) ||
+                  (e1.typ = Tu64 && e2.typ = Tint) ||
+                  (e1.typ = Tint && e2.typ = Tu64) ||
+                  (e1.typ = Tu64 && e2.typ = Tu64) then
+            {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tbool}
+          else raise (Typing_error ("binary operator applied to incompatible types"))
+      end
+      | Add, Sub, Mul, Div -> begin
+        match e1.desc, e2.desc with
+        | Tconst i, Tconst j ->
+          if      op = Add then {desc = Tconst (i+j); typ = Tint}
+          else if op = Sub then {desc = Tconst (i-j); typ = Tint}
+          else if op = Mul then {desc = Tconst (i*j); typ = Tint}
+          else                  {desc = Tconst (i/j); typ = Tint}
+        | _ -> 
+          if     (e1.typ = Ti64 && e2.typ = Tint) ||
+                 (e1.typ = Tint && e2.typ = Ti64) ||
+                 (e1.typ = Ti64 && e2.typ = Ti64) then
+            {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Ti64}
+          else if(e1.typ = Tu64 && e2.typ = Tint) ||
+                 (e1.typ = Tint && e2.typ = Tu64) ||
+                 (e1.typ = Tu64 && e2.typ = Tu64) then
+            {desc = Tbinop (op, typing_expr env e1, typing_expr env e2); typ = Tu64}
+          else raise (Typing_error ("binary operator applied to incompatible integer types"))
+      end
   end
-  | Enot e -> Tnot (typing_expr env e)
-  | Ecall (s, args) -> Tcall (s, List.map (typing_expr env) args)
+  | Enot e -> begin
+    let e = typing_expr env e in
+    match e.desc with
+    | Tvar v when v = "true"  -> {desc = Tvar "false", typ = Tbool}
+    | Tvar v when v = "false" -> {desc = Tvar "true",  typ = Tbool}
+    | _ ->
+      if e.typ = Tbool then {desc = Tnot e, typ = Tbool}
+      else raise (Typing_error ("boolean operator applied to a nonboolean input"))
+  end
+  | Ecall (s, args) -> begin
+    let args = List.map (typing_expr env) args in
+    match Strmap.find_opt s env with
+    | None -> raise (Typing_error "tried to call an undefined function")
+    | Some (Fun (params, _, typ)) ->
+      try
+        if check_args params args then {desc = Tcall (s, args); typ = typ}
+        else raise (Typing_error "function call with incorrect argument types")
+      with Failure _ -> raise (Typing_error "function call with incorrect number of arguments")
+  end
   | Eunreachable -> Tunreachable

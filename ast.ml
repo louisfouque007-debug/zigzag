@@ -33,7 +33,7 @@ type param = {
 
 type def = {
   name   : string;
-  args   : param list; (* arguments *)
+  params : param list; (* arguments *)
   body   : stmt list;
   typ    : string;
   public : bool;}
