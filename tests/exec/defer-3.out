@@ -1,0 +1,12 @@
+defer x=0
+1
+defer x=1
+defer x=2
+3
+defer x=3
+defer x=4
+5
+defer x=5
+defer x=6
+7
+defer x=7

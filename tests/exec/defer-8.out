@@ -1,0 +1,6 @@
+hello
+defer a
+55
+defer b
+defer a
+34
