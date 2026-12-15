@@ -61,3 +61,6 @@ let () =
 	localisation (Lexing.lexeme_start_p buf);
 	eprintf "Syntax error@.";
 	exit 1
+    | Typer.Typing_error s ->
+        eprintf "Typing error: %s@." s;
+        exit 1

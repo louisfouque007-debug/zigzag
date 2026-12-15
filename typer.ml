@@ -116,28 +116,48 @@ and typing_def_2 env d =
   let env1 = fst (typing_params env d.params) in
   match Strmap.find_opt d.name env1 with
   | Some (Fun f) ->
-    Strmap.add d.name (Fun {typ = f.typ; body = Tblock ( snd(typing_block env d.body)); params = f.params}) env
+    Strmap.add d.name (Fun {typ = f.typ; body = Tblock ( snd(typing_block env d.body false f.typ)); params = f.params}) env
   | _ -> assert false
 
 and typing_params env l =
   match l with
   | [] -> env, []
-  | param::l -> let env = Strmap.add param.name (Var(typ_of_str param.typ, false)) env in
-                let env, l = typing_params env l in
-                env, {name = param.name; typ = typ_of_str param.typ}::l
+  | param::l -> begin
+    match Strmap.find_opt param.name env with
+    | None ->
+      let env = Strmap.add param.name (Var(typ_of_str param.typ, false)) env in
+      let env, l = typing_params env l in
+      env, {name = param.name; typ = typ_of_str param.typ}::l
+    | _ -> raise (Typing_error "function parameter has the same name as another preexisting object")
+  end
 
-and typing_block env l =
+and typing_block env l can_break return_type=
   match l with
   | [] -> env, []
-  | stmt::l -> let env, tstmt = typing_stmt env stmt in
-               let env, l = typing_block env l in
-               env, tstmt::l
+  | stmt::l -> begin
+    let env, tstmt = typing_stmt env stmt can_break return_type in
+    match tstmt with
+    | Treturn _ when l <> [] -> raise (Typing_error "extra statements after a return statement")
+    | Tbreak when l <> [] -> raise (Typing_error "extra statements after a break statement")
+    | Tcontinue when l <> [] -> raise (Typing_error "extra statements after a continue statement")
+    | Texpr e when e.desc = Tunreachable && l <> [] -> raise (Typing_error "extra statements after an unreachable statement")
+    | _ ->
+      let env, l = typing_block env l can_break return_type in
+      env, tstmt::l
+  end
 
-and typing_stmt env (s:stmt) =
+and typing_stmt env (s:stmt) can_break return_type=
   match s with
   | Sexpr e -> env, Texpr (typing_expr env e)
-  | Sreturn None -> env, Treturn None
-  | Sreturn (Some e) -> env, Treturn (Some (typing_expr env e))
+  | Sreturn None ->
+    if return_type = Tvoid then env, Treturn None
+    else raise (Typing_error "empty return statement in a function whose return type is not void")
+  | Sreturn (Some e) -> let e = typing_expr env e in
+    if (e.typ = Tnoreturn) ||
+       (e.typ = Tint && (return_type = Ti64 || return_type = Tu64)) ||
+       (e.typ = return_type)
+    then env, Treturn (Some (e))
+    else raise (Typing_error "returned expression does not match the function's return type")
   | Svar (name, typ, e) -> begin
     match Strmap.find_opt name env with
     | Some _ -> raise (Typing_error "tried to initialise a variable with an aleary assigned name")
@@ -151,13 +171,17 @@ and typing_stmt env (s:stmt) =
       (Strmap.add name (Var(typ_of_str typ, false)) env), Tconst (name, typ_of_str typ, typing_expr env e)
   end
   | Sif (e, b, s) -> env, Tif (typing_expr env e,
-                              snd (typing_block env b),
-                              snd (typing_stmt env s))
-  | Swhile (e, b) -> env, Twhile (typing_expr env e, snd (typing_block env b))
-  | Sbreak -> env, Tbreak
-  | Scontinue -> env, Tcontinue
-  | Sdefer s -> env, Tdefer (snd (typing_stmt env s))
-  | Sblock b -> let env, b = typing_block env b in env, Tblock b
+                              snd (typing_block env b can_break return_type),
+                              snd (typing_stmt env s can_break return_type))
+  | Swhile (e, b) -> env, Twhile (typing_expr env e, snd (typing_block env b true return_type))
+  | Sbreak ->
+    if can_break then env, Tbreak
+    else raise (Typing_error "break statement not inside of a loop")
+  | Scontinue ->
+    if can_break then env, Tcontinue
+    else raise (Typing_error "continue statement not inside of a loop")
+  | Sdefer s -> env, Tdefer (snd (typing_stmt env s false return_type))
+  | Sblock b -> let env, b = typing_block env b can_break return_type in env, Tblock b
   | Sset (name, e) -> env, Tset (name, typing_expr env e)
   | Sprint (s, args) -> env, Tprint (s, List.map (typing_expr env) args)
 

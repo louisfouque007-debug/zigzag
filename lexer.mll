@@ -63,6 +63,7 @@ rule token = parse
   | "<=" { LESS_EQ }
   | ">" { GREATER }
   | ">=" { GREATER_EQ }
+  | '_' { UNDERSCORE }
   | ident as s { try Hashtbl.find keywords s with Not_found -> IDENT s }
   | builtin as s { BUILTIN s }
   | integer as n { INT (parse_int n) }
@@ -82,4 +83,5 @@ and string = parse
   | "\\\\" {let l = string lexbuf in '\\'::l}
   | "\\t" {let l = string lexbuf in '\t'::l}
   | "\\n" {let l = string lexbuf in '\n'::l}
+  | '\\' _ {raise (Lexing_error "unrecognised escape sequence")}
   | _ as c {let l = string lexbuf in c::l}

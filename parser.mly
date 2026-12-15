@@ -14,7 +14,7 @@
 %token <string> IDENT
 %token <string> BUILTIN
 %token PLUS MINUS TIMES EQUALS IS_EQUAL IS_NEQUAL LESS LESS_EQ GREATER GREATER_EQ AND OR
-%token LPAR RPAR LBRACK RBRACK DOT COMMA COLON SEMICOLON EXCLAMATION
+%token LPAR RPAR LBRACK RBRACK DOT COMMA COLON SEMICOLON EXCLAMATION UNDERSCORE
 
 /* Priorités et associativités des tokens */
 %left OR
@@ -46,6 +46,8 @@ fundef:
 param:
   | name=IDENT; COLON; typ=typ
   {{name=name; typ=typ}}
+  | UNDERSCORE; COLON; typ=typ
+  {{name="_"; typ=typ}}
  
 typ:
   t=IDENT
@@ -78,6 +80,8 @@ simple_stmt:
     { Sblock block }
   | name=IDENT; EQUALS; expr=expr; SEMICOLON
     { Sset (name, expr) }
+  | UNDERSCORE; EQUALS; expr=expr; SEMICOLON
+    { Sset ("_", expr) }
   | IDENT; DOT; IDENT; DOT; IDENT; LPAR; s=STRING; COMMA; DOT; LBRACK; l=separated_list(COMMA, expr); RBRACK; RPAR; SEMICOLON
     { Sprint (s, l) }
 
