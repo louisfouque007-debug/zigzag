@@ -25,9 +25,33 @@
     "var", VAR;
     "while", WHILE ]
 
-  (* TODO write these functions *)
-  let parse_int n = 0
-  let string_of_list l = ""
+  let parse_int s =
+    let n = String.length s in
+    assert (n >= 1);
+    let i = ref 0 in
+    let acc = ref 0 in
+    let negative = if s.[0] = '-' then (incr i; true) else false in
+    let hex = if (!i + 2 < n && s.[!i] = '0' && s.[!i + 1] = 'x') then (i := !i + 2; true) else false in
+    while !i < n do
+      if s.[!i] <> '_' then (
+        acc := (if hex then 16 else 10) * !acc +
+          if Char.code s.[!i] <= 57 then
+            Char.code s.[!i] - 48
+          else if Char.code s.[!i] <= 90 then
+            Char.code s.[!i] - 65
+          else Char.code s.[!i] - 97 );
+      incr i
+    done;
+    if negative then (- !acc) else !acc
+
+  let string_of_list l = 
+    let n = List.length l in
+    let arr = Array.make n '\x00' in
+    let rec fill_arr i = function
+      |  [] -> ()
+      | c::q -> arr.(i) <- c; fill_arr (i-1) q
+    in fill_arr (n-1) l;
+    String.init n (fun i -> arr.(i))
 }
 
 let digit = ['0'-'9']
@@ -79,9 +103,9 @@ and string = parse
   | '\n' {raise (Lexing_error "string contains a newline")}
   | eof {raise (Lexing_error "unfinished string")}
   | '"' {[]}
-  | "\\\"" {let l = string lexbuf in '"'::l}
-  | "\\\\" {let l = string lexbuf in '\\'::l}
-  | "\\t" {let l = string lexbuf in '\t'::l}
-  | "\\n" {let l = string lexbuf in '\n'::l}
+  | "\\\"" {'"'::(string lexbuf)}
+  | "\\\\" {'\\'::(string lexbuf)}
+  | "\\t" {'\t'::(string lexbuf)}
+  | "\\n" {'\n'::(string lexbuf)}
   | '\\' _ {raise (Lexing_error "unrecognised escape sequence")}
-  | _ as c {let l = string lexbuf in c::l}
+  | _ as c {c::(string lexbuf)}
