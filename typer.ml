@@ -22,7 +22,8 @@ and tname =
 and tfun = {
   typ : typ;
   params : tparam list;
-  body : tstmt; }
+  body : tstmt;
+  public : bool; }
 
 
 and texpr = {
@@ -112,8 +113,12 @@ let rec check_args (params: tparam list) (args: texpr list) =
                            ((p.typ = Ti64 || p.typ = Tu64) && a.typ = Tint))
 
 let rec typing (f:file) = 
-  { std = {id = f.std.id; f = f.std.f; s = f.std.s};
-       env = typing_defs_2 (typing_defs_1 default_env f.defs) f.defs}
+  let env = typing_defs_2 (typing_defs_1 default_env f.defs) f.defs in
+  match Strmap.find_opt "main" env with
+  | None -> raise (Typing_error "main function is not defined")
+  | Some (Fun f) when not f.public -> raise (Typing_error "main function is not public")
+  | _ ->
+    { std = {id = f.std.id; f = f.std.f; s = f.std.s}; env = env}
 
 and typing_defs_1 env l = (* adds all the function names to the namespace *)
   match l with
@@ -124,7 +129,7 @@ and typing_defs_1 env l = (* adds all the function names to the namespace *)
 and typing_def_1 env d = 
   match Strmap.find_opt d.name env with
   | Some _ -> raise (Typing_error "function definition with the same name as a previous function")
-  | None -> Strmap.add d.name (Fun {typ = typ_of_str d.typ; body = Treturn None; params = snd (typing_params env d.params)}) env
+  | None -> Strmap.add d.name (Fun {typ = typ_of_str d.typ; body = Treturn None; params = snd (typing_params env d.params); public=d.public}) env
     (* Treturn None is a placeholder for the typed body *)
 
 and typing_defs_2 env l = (* types the function bodies *)
@@ -137,7 +142,7 @@ and typing_def_2 env d =
   let env1 = fst (typing_params env d.params) in
   match Strmap.find_opt d.name env1 with
   | Some (Fun f) ->
-    Strmap.add d.name (Fun {typ = f.typ; body = Tblock ( snd(typing_block env false (Some f.typ) d.body)); params = f.params}) env
+    Strmap.add d.name (Fun {typ = f.typ; body = Tblock ( snd(typing_block env false (Some f.typ) d.body)); params = f.params; public = d.public}) env
   | _ -> assert false
 
 and typing_params env l =
@@ -162,6 +167,7 @@ and typing_block env can_break return_type l =
     | Tbreak when l <> [] -> raise (Typing_error "extra statements after a break statement")
     | Tcontinue when l <> [] -> raise (Typing_error "extra statements after a continue statement")
     | Texpr e when e.desc = Tunreachable && l <> [] -> raise (Typing_error "extra statements after an unreachable statement")
+    | Texpr e when e.typ <> Tnoreturn && e.typ <> Tvoid -> raise (Typing_error "statement in a blocks isn't of type void or noreturn")
     | _ ->
       let env, l = typing_block env can_break return_type l in
       env, tstmt::l
