@@ -142,7 +142,7 @@ and typing_def_2 env d =
   let env1 = fst (typing_params env d.params) in
   match Strmap.find_opt d.name env1 with
   | Some (Fun f) ->
-    Strmap.add d.name (Fun {typ = f.typ; body = Tblock ( snd(typing_block env false (Some f.typ) d.body)); params = f.params; public = d.public}) env
+    Strmap.add d.name (Fun {typ = f.typ; body = Tblock ( snd(typing_block env1 false (Some f.typ) d.body)); params = f.params; public = d.public}) env
   | _ -> assert false
 
 and typing_params env l =
@@ -154,7 +154,7 @@ and typing_params env l =
       let env = Strmap.add param.name (Var(typ_of_str param.typ, false)) env in
       let env, l = typing_params env l in
       env, {name = param.name; typ = typ_of_str param.typ}::l
-    | _ -> raise (Typing_error "function parameter has the same name as another preexisting object")
+    | _ -> raise (Typing_error "function parameter has the same name as another function or parameter")
   end
 
 and typing_block env can_break return_type l =
@@ -191,14 +191,32 @@ and typing_stmt env can_break return_type (s:stmt)=
   | Svar (name, typ, e) -> begin
     match Strmap.find_opt name env with
     | Some _ -> raise (Typing_error "tried to initialise a variable with an aleary assigned name")
-    | None ->
-      (Strmap.add name (Var(typ_of_str typ, true)) env), Tvar (name, typ_of_str typ, typing_expr env e)
+    | None -> begin
+      let e = typing_expr env e
+      and typ = typ_of_str typ in
+      match e.desc with
+      | Tconst i when i<0 && typ=Tu64 ->
+        raise (Typing_error "tried to initalise an unsigned int to a negative value")
+      | _ ->
+        if compatible typ e.typ then
+          (Strmap.add name (Var(typ, true)) env), Tvar (name, typ, e)
+        else raise (Typing_error "tried to initialise a variable with an expression of incompatible type")
+    end
   end
   | Sconst (name, typ, e) -> begin
     match Strmap.find_opt name env with
     | Some _ -> raise (Typing_error "tried to initialise a variable with an aleary assigned name")
-    | None ->
-      (Strmap.add name (Var(typ_of_str typ, false)) env), Tconst (name, typ_of_str typ, typing_expr env e)
+    | None -> begin
+      let e = typing_expr env e
+      and typ = typ_of_str typ in
+      match e.desc with
+      | Tconst i when i<0 && typ=Tu64 ->
+        raise (Typing_error "tried to initalise an unsigned int to a negative value")
+      | _ ->
+        if compatible typ e.typ then
+          (Strmap.add name (Var(typ, false)) env), Tconst (name, typ, e)
+        else raise (Typing_error "tried to initialise a constant with an expression of incompatible type")
+    end
   end
   | Sif (e, b, s) -> env, Tif (typing_expr env e,
                               snd (typing_block env can_break return_type b),
@@ -217,10 +235,15 @@ and typing_stmt env can_break return_type (s:stmt)=
     | None -> raise (Typing_error "tried setting an undefined variable")
     | Some (Fun _) -> raise (Typing_error "tried setting a function like a variable")
     | Some (Var (_, false)) -> raise (Typing_error "tried modifying a constant")
-    | Some (Var (typ, _)) ->
+    | Some (Var (typ, _)) -> begin
       let e = typing_expr env e in
-      if compatible typ e.typ then env, Tset (name, e)
-      else raise (Typing_error "tried setting a variable to an expression with incompatible type")
+      match e.desc with
+      | Tconst i when i < 0 && typ = Tu64 ->
+        raise (Typing_error "tried setting an unsigned int variable to a negative int litteral")
+      | _ ->
+        if compatible typ e.typ then env, Tset (name, e)
+        else raise (Typing_error "tried setting a variable to an expression with incompatible type")
+    end
   end
   | Sprint (s, args) -> env, Tprint (s, List.map (typing_expr env) args)
 
@@ -280,11 +303,25 @@ and typing_expr env e =
                  (e1.typ = Tint && e2.typ = Ti64) ||
                  (e1.typ = Ti64 && e2.typ = Ti64) then
             {desc = Tbinop (op, e1, e2); typ = Ti64}
-          else if(e1.typ = Tu64 && e2.typ = Tint) ||
-                 (e1.typ = Tint && e2.typ = Tu64) ||
-                 (e1.typ = Tu64 && e2.typ = Tu64) then
+          else if(e1.typ = Tu64 && e2.typ = Tint) then begin
+            match e2.desc with
+            | Tconst i when i < 0 ->
+              raise (Typing_error "tried applying a binary operator on an unsigned int value and a negative int literal")
+            | _ ->
+              {desc = Tbinop (op, e1, e2); typ = Tu64}
+          end
+          else if (e1.typ = Tint && e2.typ = Tu64) then begin
+            match e1.desc with
+            | Tconst i when i < 0 ->
+              raise (Typing_error "tried applying a binary operator on an unsigned int value and a negative int literal")
+            | Tconst i when i = 0 && op = Sub ->
+              raise (Typing_error "tried negating an unsigned int value")
+            | _ ->
+              {desc = Tbinop (op, e1, e2); typ = Tu64}
+          end
+          else if (e1.typ = Tu64 && e2.typ = Tu64) then
             {desc = Tbinop (op, e1, e2); typ = Tu64}
-          else raise (Typing_error ("binary operator applied to incompatible integer types"))
+          else raise (Typing_error ("binary operator applied to incompatible types"))
       end
   end
   | Enot e -> begin
