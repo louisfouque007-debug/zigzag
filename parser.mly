@@ -3,6 +3,8 @@
 
 %{
   open Ast
+
+  let next_unnamed = ref 0
 %}
 
 /* Déclaration des tokens */
@@ -47,7 +49,7 @@ param:
   | name=IDENT; COLON; typ=typ
   {{name=name; typ=typ}}
   | UNDERSCORE; COLON; typ=typ
-  {{name="_"; typ=typ}}
+  {{name=(incr next_unnamed; string_of_int !next_unnamed); typ=typ}}
  
 typ:
   t=IDENT
@@ -67,12 +69,12 @@ stmt:
   | CONST; name=IDENT; COLON; typ=typ; EQUALS; expr=expr; SEMICOLON
     { Sconst (name, typ, expr) }
   | IF; LPAR; cond=expr; RPAR; body=block; els=els?
-    { Sif (cond, body, match els with | None -> Sblock [] | Some block -> Sblock block) }
+    { Sif (cond, body, match els with | None -> [] | Some block -> block) }
   | WHILE; LPAR; cond=expr; RPAR; body=block
     { Swhile (cond, body) }
   | BREAK; SEMICOLON { Sbreak }
   | CONTINUE; SEMICOLON { Scontinue }
-  | DEFER; stmt=simple_stmt { Sdefer stmt }
+  | DEFER; stmt=simple_stmt { Sdefer (match stmt with | Sblock b -> b | _ -> [stmt])}
   | stmt=simple_stmt {stmt}
 
 simple_stmt:
@@ -81,7 +83,7 @@ simple_stmt:
   | name=IDENT; EQUALS; expr=expr; SEMICOLON
     { Sset (name, expr) }
   | UNDERSCORE; EQUALS; expr=expr; SEMICOLON
-    { Sset ("_", expr) }
+    { Sset ((incr next_unnamed; string_of_int !next_unnamed), expr) }
   | IDENT; DOT; IDENT; DOT; IDENT; LPAR; s=STRING; COMMA; DOT; LBRACK; l=separated_list(COMMA, expr); RBRACK; RPAR; SEMICOLON
     { Sprint (s, l) }
 
@@ -89,7 +91,7 @@ els:
   | ELSE; body=block
     { body }
   | ELSE; IF; LPAR; cond=expr; RPAR; body=block; els=els?
-    { [Sif (cond, body, match els with | None -> Sblock [] | Some block -> Sblock block)] }
+    { [Sif (cond, body, match els with | None -> [] | Some block -> block)] }
 
 
 expr:

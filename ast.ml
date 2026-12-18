@@ -16,11 +16,11 @@ type stmt =
   | Sreturn   of expr option
   | Svar      of string * string * expr (* name,type,expression *)
   | Sconst    of string * string * expr
-  | Sif       of expr * stmt list * stmt
+  | Sif       of expr * stmt list * stmt list
   | Swhile    of expr * stmt list
   | Sbreak 
   | Scontinue 
-  | Sdefer    of stmt
+  | Sdefer    of stmt list
   | Sblock    of stmt list
   | Sset      of string * expr
   | Sprint    of string * expr list

@@ -14,15 +14,23 @@ type typ =
   | Tnoreturn
   | Tvoid
   | Tnone (* for names that don't correspond to variables, e.g. types *)
+  | Tall (* for undefined *)
 
 and tname =
   | Fun of tfun
-  | Var of typ * bool (* true if mutable *)
+  | Var of tvar 
+
+and tvar = {
+  typ : typ;
+  mut: bool;
+  mutable set : bool;
+  mutable used : bool;
+}
 
 and tfun = {
   typ : typ;
   params : tparam list;
-  body : tstmt;
+  body : tstmt list;
   public : bool; }
 
 
@@ -44,11 +52,11 @@ and tstmt =
   | Treturn   of texpr option
   | Tvar      of string * typ * texpr
   | Tconst    of string * typ * texpr
-  | Tif       of texpr * tstmt list * tstmt
+  | Tif       of texpr * tstmt list * tstmt list
   | Twhile    of texpr * tstmt list
   | Tbreak
   | Tcontinue
-  | Tdefer    of tstmt
+  | Tdefer    of tstmt list
   | Tblock    of tstmt list
   | Tset      of string * texpr
   | Tprint    of string * texpr list
@@ -80,15 +88,17 @@ let default_env =
     | [] -> env
     | (s, v)::l -> add (Strmap.add s v env) l
   in add Strmap.empty
-    ["std", Var(Tnone, false);
-    "false", Var(Tbool, false);
-    "true", Var(Tbool, false);
-    "undefined", Var(Tnoreturn, false);
-    "void", Var(Tnone, false);
-    "bool", Var(Tnone, false);
-    "i64", Var(Tnone, false);
-    "u64", Var(Tnone, false);
-    "noreturn", Var(Tnone, false)]
+    ["std", Var{typ=Tnone; mut=false; set=true; used=true};
+     "false", Var{typ=Tbool; mut=false; set=true; used=true};
+     "true", Var{typ=Tbool; mut=false; set=true; used=true};
+     "undefined", Var{typ=Tall; mut=false; set=true; used=true};
+     "void", Var{typ=Tnone; mut=false; set=true; used=true};
+     "bool", Var{typ=Tnone; mut=false; set=true; used=true};
+     "i64", Var{typ=Tnone; mut=false; set=true; used=true};
+     "u64", Var{typ=Tnone; mut=false; set=true; used=true};
+     "noreturn", Var{typ=Tnone; mut=false; set=true; used=true};
+     "@divTrunc", Fun{typ=Ti64; params=[{name="a"; typ=Ti64}; {name="b"; typ=Ti64}] ; body = [Treturn (Some ({desc=Tconst 0; typ=Ti64}))]; public = true};
+     "@rem", Fun{typ=Ti64; params=[{name="a"; typ=Ti64}; {name="b"; typ=Ti64}] ; body = [Treturn (Some ({desc=Tconst 0; typ=Ti64}))]; public = true}]
 
 let typ_of_str s =
   if s = "bool" then Tbool
@@ -98,8 +108,19 @@ let typ_of_str s =
   else if s = "noreturn" then Tnoreturn
   else raise (Typing_error "invalid type")
 
+let print_typ t =
+  match t with
+  | Tvoid -> print_endline "void"
+  | Tint -> print_endline "int"
+  | Ti64 -> print_endline "i64"
+  | Tu64 -> print_endline "u64"
+  | Tbool -> print_endline "bool"
+  | Tnoreturn -> print_endline "noreturn"
+  | Tnone -> print_endline "none"
+  | Tall -> print_endline "all"
 
 let compatible t1 t2 = (* true if a variable of type t1 can be set to an expression of type t2 *)
+  (t2 = Tall) ||
   (t2 = Tnoreturn) ||
   (t2 = Tint && (t1 = Ti64 || t1 = Tu64)) ||
   (t1 = t2)
@@ -107,10 +128,22 @@ let compatible t1 t2 = (* true if a variable of type t1 can be set to an express
 
 let rec check_args (params: tparam list) (args: texpr list) =
   match params, args with
-  | [], _ | _, [] -> raise (Failure "")
-  | p::params, a::args -> (check_args params args) &&
-                          ((p.typ = a.typ) ||
-                           ((p.typ = Ti64 || p.typ = Tu64) && a.typ = Tint))
+  | p::params, a::args -> (check_args params args) && compatible p.typ a.typ
+  | [], [] -> true
+  | _ -> raise (Failure "")
+
+let rec is_noreturn l =
+  match l with
+  | [] -> false
+  | (Tblock l)::[] -> is_noreturn l
+  | (Treturn _)::[] -> true
+  | Tbreak::[] -> true
+  | Tcontinue::[] -> true
+  | (Texpr e)::[] when e.typ = Tnoreturn -> true
+  | _::[] -> false
+  | _::l -> is_noreturn l
+
+
 
 let rec typing (f:file) = 
   let env = typing_defs_2 (typing_defs_1 default_env f.defs) f.defs in
@@ -129,8 +162,8 @@ and typing_defs_1 env l = (* adds all the function names to the namespace *)
 and typing_def_1 env d = 
   match Strmap.find_opt d.name env with
   | Some _ -> raise (Typing_error "function definition with the same name as a previous function")
-  | None -> Strmap.add d.name (Fun {typ = typ_of_str d.typ; body = Treturn None; params = snd (typing_params env d.params); public=d.public}) env
-    (* Treturn None is a placeholder for the typed body *)
+  | None -> Strmap.add d.name (Fun {typ = typ_of_str d.typ; body = []; params = snd (typing_params env d.params); public=d.public}) env
+    (* [] is a placeholder for the typed body *)
 
 and typing_defs_2 env l = (* types the function bodies *)
   match l with
@@ -142,7 +175,15 @@ and typing_def_2 env d =
   let env1 = fst (typing_params env d.params) in
   match Strmap.find_opt d.name env1 with
   | Some (Fun f) ->
-    Strmap.add d.name (Fun {typ = f.typ; body = Tblock ( snd(typing_block env1 false (Some f.typ) d.body)); params = f.params; public = d.public}) env
+    let env2, body = typing_block env1 false f.typ d.body in
+    if not (is_noreturn body) && f.typ <> Tvoid then
+      raise (Typing_error "body of a function with non-void return type does not end with a statement of type noreturn");
+    Strmap.iter (fun name v ->
+                  match v with
+                  | Var v1 when not (v1.used) && ( Char.code name.[0] > 57 || Char.code name.[0] < 48) -> raise (Typing_error "unused parameter")
+                  | _ -> ())
+                env2;
+    Strmap.add d.name (Fun {typ = f.typ; body = body; params = f.params; public = f.public}) env
   | _ -> assert false
 
 and typing_params env l =
@@ -151,110 +192,65 @@ and typing_params env l =
   | param::l -> begin
     match Strmap.find_opt param.name env with
     | None ->
-      let env = Strmap.add param.name (Var(typ_of_str param.typ, false)) env in
+      let env = Strmap.add param.name (Var{typ=typ_of_str param.typ; mut=false; set=true; used=false}) env in
       let env, l = typing_params env l in
       env, {name = param.name; typ = typ_of_str param.typ}::l
     | _ -> raise (Typing_error "function parameter has the same name as another function or parameter")
   end
 
 and typing_block env can_break return_type l =
+  let env1, l = typing_block_aux env can_break return_type l in
+  Strmap.iter
+  (fun name v ->
+    if not (Strmap.mem name env) && (Char.code name.[0] < 48 || Char.code name.[0] > 57)then
+    match v with
+    | Var v1 when not v1.set && v1.mut ->
+      raise (Typing_error "mutable variable never modified")
+    | Var v1 when not v1.used ->
+      if v1.mut then
+        raise (Typing_error "unused variable")
+      else
+        raise (Typing_error "unused constant")
+    | _ -> () )
+  env1;
+  env1, l
+
+and typing_block_aux env can_break return_type l =
+  (* returns (env, tstmt, bool), where bool is true if the block is of type noreturn*)
   match l with
   | [] -> env, []
   | stmt::l -> begin
     let env, tstmt = typing_stmt env can_break return_type stmt in
     match tstmt with
-    | Treturn _ when l <> [] -> raise (Typing_error "extra statements after a return statement")
-    | Tbreak when l <> [] -> raise (Typing_error "extra statements after a break statement")
-    | Tcontinue when l <> [] -> raise (Typing_error "extra statements after a continue statement")
-    | Texpr e when e.desc = Tunreachable && l <> [] -> raise (Typing_error "extra statements after an unreachable statement")
-    | Texpr e when e.typ <> Tnoreturn && e.typ <> Tvoid -> raise (Typing_error "statement in a blocks isn't of type void or noreturn")
+    | Treturn _ | Tbreak | Tcontinue ->
+      if l <> [] then (
+        if tstmt = Tbreak then
+          raise (Typing_error "extra statements after a break statement")
+        else if tstmt = Tcontinue then
+          raise (Typing_error "extra statements after a continue statement")
+        else
+          raise (Typing_error "extra statements after a return statement") )
+      else env, [tstmt]
+    | Texpr e when e.desc = Tunreachable && l <> [] ->
+      if l <> [] then
+        raise (Typing_error "extra statements after an unreachable statement")
+      else env, [tstmt]
+    | Texpr e when e.typ <> Tnoreturn && e.typ <> Tvoid -> raise (Typing_error "statement in a block isn't of type void or noreturn")
     | _ ->
-      let env, l = typing_block env can_break return_type l in
+      let env, l = typing_block_aux env can_break return_type l in
       env, tstmt::l
   end
 
-and typing_stmt env can_break return_type (s:stmt)=
-  (* return_type is a typ option: it is equal to None inside a defer statement *)
-  match s with
-  | Sexpr e -> env, Texpr (typing_expr env e)
-  | Sreturn None ->
-    if return_type = Some Tvoid then env, Treturn None
-    else raise (Typing_error "empty return statement in a function whose return type is not void")
-  | Sreturn (Some e) -> begin
-    match return_type with
-    | None -> raise (Typing_error "return statement inside a defer block")
-    | Some typ ->
-      let e = typing_expr env e in
-      if compatible typ e.typ then env, Treturn (Some (e))
-      else raise (Typing_error "returned expression does not match the function's return type")
-  end
-  | Svar (name, typ, e) -> begin
-    match Strmap.find_opt name env with
-    | Some _ -> raise (Typing_error "tried to initialise a variable with an aleary assigned name")
-    | None -> begin
-      let e = typing_expr env e
-      and typ = typ_of_str typ in
-      match e.desc with
-      | Tconst i when i<0 && typ=Tu64 ->
-        raise (Typing_error "tried to initalise an unsigned int to a negative value")
-      | _ ->
-        if compatible typ e.typ then
-          (Strmap.add name (Var(typ, true)) env), Tvar (name, typ, e)
-        else raise (Typing_error "tried to initialise a variable with an expression of incompatible type")
-    end
-  end
-  | Sconst (name, typ, e) -> begin
-    match Strmap.find_opt name env with
-    | Some _ -> raise (Typing_error "tried to initialise a variable with an aleary assigned name")
-    | None -> begin
-      let e = typing_expr env e
-      and typ = typ_of_str typ in
-      match e.desc with
-      | Tconst i when i<0 && typ=Tu64 ->
-        raise (Typing_error "tried to initalise an unsigned int to a negative value")
-      | _ ->
-        if compatible typ e.typ then
-          (Strmap.add name (Var(typ, false)) env), Tconst (name, typ, e)
-        else raise (Typing_error "tried to initialise a constant with an expression of incompatible type")
-    end
-  end
-  | Sif (e, b, s) -> env, Tif (typing_expr env e,
-                              snd (typing_block env can_break return_type b),
-                              snd (typing_stmt env can_break return_type s))
-  | Swhile (e, b) -> env, Twhile (typing_expr env e, snd (typing_block env true return_type b))
-  | Sbreak ->
-    if can_break then env, Tbreak
-    else raise (Typing_error "break statement not inside of a loop")
-  | Scontinue ->
-    if can_break then env, Tcontinue
-    else raise (Typing_error "continue statement not inside of a loop")
-  | Sdefer s -> env, Tdefer (snd (typing_stmt env false None s))
-  | Sblock b -> let env, b = typing_block env can_break return_type b in env, Tblock b
-  | Sset (name, e) -> begin
-    match Strmap.find_opt name env with
-    | None -> raise (Typing_error "tried setting an undefined variable")
-    | Some (Fun _) -> raise (Typing_error "tried setting a function like a variable")
-    | Some (Var (_, false)) -> raise (Typing_error "tried modifying a constant")
-    | Some (Var (typ, _)) -> begin
-      let e = typing_expr env e in
-      match e.desc with
-      | Tconst i when i < 0 && typ = Tu64 ->
-        raise (Typing_error "tried setting an unsigned int variable to a negative int litteral")
-      | _ ->
-        if compatible typ e.typ then env, Tset (name, e)
-        else raise (Typing_error "tried setting a variable to an expression with incompatible type")
-    end
-  end
-  | Sprint (s, args) -> env, Tprint (s, List.map (typing_expr env) args)
 
-and typing_expr env e = 
+and typing_expr env (e: expr) = 
   match e with
   | Econst n -> {desc = Tconst n; typ = Tint}
-  | Evar s -> {desc = Tvar s;
-               typ = match Strmap.find_opt s env with
-                     | None -> raise (Typing_error "tried to access a non-initialised variable")
-                     | Some (Fun _) -> raise (Typing_error "tried using a function without calling it")
-                     | Some (Var (t, _)) -> t }
+  | Evar s ->
+    {desc = Tvar s;
+     typ = match Strmap.find_opt s env with
+           | None -> raise (Typing_error "tried to access a non-initialised variable")
+           | Some (Fun _) -> raise (Typing_error "tried using a function without calling it")
+           | Some (Var v) -> v.used <- true; v.typ }
   | Ebinop (op, e1, e2) -> begin
       let e1 = typing_expr env e1 in
       let e2 = typing_expr env e2 in
@@ -346,3 +342,117 @@ and typing_expr env e =
     | Some _ -> raise (Typing_error "tried calling a non-function object")
   end
   | Eunreachable -> {desc = Tunreachable; typ = Tnoreturn}
+
+
+
+and typing_stmt env can_break return_type (s:stmt)=
+  match s with
+  | Sexpr e -> (
+    let e = typing_expr env e in
+    if e.typ <> Tnoreturn && e.typ <> Tvoid then
+      raise (Typing_error "statement isn't of type void or noreturn")
+    else
+      env, Texpr e )
+  | Sreturn None ->
+    if return_type = Tvoid then env, Treturn None
+    else raise (Typing_error "empty return statement in a function whose return type is not void")
+  | Sreturn (Some e) -> begin
+    if return_type = Tnone then raise (Typing_error "return statement inside a defer block")
+    else
+      let e = typing_expr env e in begin
+      match e.desc with
+      | Tconst i when i < 0 && return_type = Tu64 ->
+        raise (Typing_error "tried to return a negative integer in a function whose return type is u64")
+      | _ -> 
+        if e.typ = Tnoreturn then
+          raise (Typing_error "tried to return an expression of type noreturn")
+        else if compatible return_type e.typ then env, Treturn (Some (e))
+        else raise (Typing_error "returned expression does not match the function's return type")
+    end
+  end
+  | Svar (name, typ, e) -> begin
+    match Strmap.find_opt name env with
+    | Some _ -> raise (Typing_error "tried to initialise a variable with an aleary assigned name")
+    | None -> begin
+      let e = typing_expr env e
+      and typ = typ_of_str typ in
+      if e.typ = Tnoreturn then
+        raise (Typing_error "tried setting a variable to an expression with type noreturn");
+      match e.desc with
+      | Tconst i when i<0 && typ=Tu64 ->
+        raise (Typing_error "tried to initalise an unsigned int to a negative value")
+      | _ ->
+        if compatible typ e.typ then
+          (Strmap.add name (Var{typ=typ; mut=true; set=false; used=false}) env), Tvar (name, typ, e)
+        else raise (Typing_error "tried to initialise a variable with an expression of incompatible type")
+    end
+  end
+  | Sconst (name, typ, e) -> begin
+    match Strmap.find_opt name env with
+    | Some _ -> raise (Typing_error "tried to initialise a variable with an aleary assigned name")
+    | None -> begin
+      let e = typing_expr env e
+      and typ = typ_of_str typ in
+      if e.typ = Tnoreturn then
+        raise (Typing_error "tried setting a variable to an expression with type noreturn");
+      match e.desc with
+      | Tconst i when i<0 && typ=Tu64 ->
+        raise (Typing_error "tried to initalise an unsigned int to a negative value")
+      | _ ->
+        if compatible typ e.typ then
+          (Strmap.add name (Var{typ=typ; mut=false; set=true; used=false}) env), Tconst (name, typ, e)
+        else raise (Typing_error "tried to initialise a constant with an expression of incompatible type")
+    end
+  end
+  | Sif (e, b, s) -> begin
+    let e = typing_expr env e in
+    match e.desc with
+    | Tvar name when name = "true" ->
+      env, Tblock (snd (typing_block env can_break return_type b))
+    | Tvar name when name = "false" ->
+      env, Tblock (snd (typing_block env can_break return_type b))
+    | _ ->
+      if e.typ <> Tbool then
+        raise (Typing_error "the condition of the if statement is not a boolean")
+      else
+          env, Tif (e,
+                    snd (typing_block env can_break return_type b),
+                    snd (typing_block env can_break return_type s))
+  end
+  | Swhile (e, block) ->
+    env, Twhile (typing_expr env e,
+                 snd (typing_block env true return_type block))
+  | Sbreak ->
+    if can_break then env, Tbreak
+    else raise (Typing_error "break statement not inside of a loop")
+  | Scontinue ->
+    if can_break then env, Tcontinue
+    else raise (Typing_error "continue statement not inside of a loop")
+  | Sdefer block ->
+    env, Tdefer (snd (typing_block env false Tnone block))
+  | Sblock block ->
+    env, Tblock (snd (typing_block env can_break return_type block))
+  | Sset (name, e) -> begin
+    match Strmap.find_opt name env with
+    | None when Char.code name.[0] < 48 || Char.code name.[0] > 57 -> raise (Typing_error "tried setting an undefined variable")
+    | None -> env, Tset (name, typing_expr env e)
+    | Some (Fun _) -> raise (Typing_error "tried setting a function like a variable")
+    | Some (Var v) -> begin
+      if v.mut then (
+        v.set <- true;
+        v.used <- true;
+        let e = typing_expr env e in
+        if e.typ = Tnoreturn then
+          raise (Typing_error "tried setting a variable to an expression with type noreturn");
+        match e.desc with
+        | Tconst i when i < 0 && v.typ = Tu64 ->
+          raise (Typing_error "tried setting an unsigned int variable to a negative int litteral")
+        | _ ->
+          if compatible v.typ e.typ then env, Tset (name, e)
+          else raise (Typing_error "tried setting a variable to an expression with incompatible type")
+      ) else raise (Typing_error "tried modifying a constant")
+    end
+  end
+  | Sprint (s, args) -> env, Tprint (s,List.map (typing_expr env) args)
+
+
