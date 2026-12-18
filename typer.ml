@@ -40,14 +40,14 @@ and texpr = {
 }
 
 and texpr_desc = 
-  | Tconst of int
+  | Tconst of Int64.t
   | Tvar   of string
   | Tbinop of binop * texpr * texpr
   | Tnot   of texpr
   | Tcall  of string * texpr list
   | Tunreachable
 
-and tstmt =
+and tstmt=
   | Texpr     of texpr
   | Treturn   of texpr option
   | Tvar      of string * typ * texpr
@@ -64,7 +64,8 @@ and tstmt =
 
 and tparam = {
   name : string;
-  typ  : typ;}
+  typ  : typ;
+}
 
 
 and tdef = {
@@ -72,16 +73,10 @@ and tdef = {
   params : tparam list; (* arguments *)
   body   : tstmt list;
   typ    : typ;
-  public : bool; }
+  public : bool;
+}
 
-and tstd = {
-  id : string;
-  f  : string;
-  s  : string; }
-
-and tfile = {
-  std : tstd;
-  env : tname Strmap.t; }
+and tfile = tname Strmap.t
 
 let default_env = 
   let rec add env = function
@@ -97,8 +92,8 @@ let default_env =
      "i64", Var{typ=Tnone; mut=false; set=true; used=true};
      "u64", Var{typ=Tnone; mut=false; set=true; used=true};
      "noreturn", Var{typ=Tnone; mut=false; set=true; used=true};
-     "@divTrunc", Fun{typ=Ti64; params=[{name="a"; typ=Ti64}; {name="b"; typ=Ti64}] ; body = [Treturn (Some ({desc=Tconst 0; typ=Ti64}))]; public = true};
-     "@rem", Fun{typ=Ti64; params=[{name="a"; typ=Ti64}; {name="b"; typ=Ti64}] ; body = [Treturn (Some ({desc=Tconst 0; typ=Ti64}))]; public = true}]
+     "@divTrunc", Fun{typ=Ti64; params=[{name="a"; typ=Ti64}; {name="b"; typ=Ti64}] ; body = [Treturn (Some ({desc=Tconst 0L; typ=Ti64}))]; public = true};
+     "@rem", Fun{typ=Ti64; params=[{name="a"; typ=Ti64}; {name="b"; typ=Ti64}] ; body = [Treturn (Some ({desc=Tconst 0L; typ=Ti64}))]; public = true}]
 
 let typ_of_str s =
   if s = "bool" then Tbool
@@ -132,6 +127,37 @@ let rec check_args (params: tparam list) (args: texpr list) =
   | [], [] -> true
   | _ -> raise (Failure "")
 
+let check_print_args (s:string) (args: texpr list) =
+  (* fist we check the types of the expressions to print *)
+  List.iter
+    (fun (e:texpr) ->
+      if not (e.typ = Tint ||
+              e.typ = Ti64 ||
+              e.typ = Tu64 ||
+              e.typ = Tbool)
+      then raise (Typing_error "expression to print is not a numerical or boolean type"))
+    args;
+  (* count the number of {} in s *)
+  let c = ref 0
+  and i = ref 0
+  and n = String.length s in
+  while !i < n do
+    if s.[!i] = '{' then (
+      incr i;
+      incr c;
+      if !i = n || s.[!i] <> '}' then
+        raise (Typing_error "unmatched '{' in a string to print")
+    )
+    else (
+      if s.[!i] = '}' then (
+        raise (Typing_error "unmatched '}' in a string to print"))
+    );
+    incr i
+  done;
+  if !c <> List.length args then
+    raise (Typing_error "incorrect number of arguments given to print")
+
+
 let rec is_noreturn l =
   match l with
   | [] -> false
@@ -145,13 +171,16 @@ let rec is_noreturn l =
 
 
 
+
+
 let rec typing (f:file) = 
+  if f.std.id <> "std" || f.std.f <> "@import" || f.std.s <> "std" then
+    raise (Typing_error "bad importation of standard library");
   let env = typing_defs_2 (typing_defs_1 default_env f.defs) f.defs in
   match Strmap.find_opt "main" env with
   | None -> raise (Typing_error "main function is not defined")
   | Some (Fun f) when not f.public -> raise (Typing_error "main function is not public")
-  | _ ->
-    { std = {id = f.std.id; f = f.std.f; s = f.std.s}; env = env}
+  | _ -> env
 
 and typing_defs_1 env l = (* adds all the function names to the namespace *)
   match l with
@@ -263,12 +292,12 @@ and typing_expr env (e: expr) =
         match e1.desc, e2.desc with
         (* évaluation partielle *)
         | Tconst i, Tconst j ->
-          if      op = Eq  then {desc = Tvar (if i =  j then "true" else "false"); typ = Tbool}
-          else if op = Neq then {desc = Tvar (if i <> j then "true" else "false"); typ = Tbool}
-          else if op = Lte then {desc = Tvar (if i <= j then "true" else "false"); typ = Tbool}
-          else if op = Lt  then {desc = Tvar (if i <  j then "true" else "false"); typ = Tbool}
-          else if op = Gte then {desc = Tvar (if i >= j then "true" else "false"); typ = Tbool}
-          else                  {desc = Tvar (if i >  j then "true" else "false"); typ = Tbool}
+          if      op = Eq  then {desc = Tvar (if Int64.compare i j =  0 then "true" else "false"); typ = Tbool}
+          else if op = Neq then {desc = Tvar (if Int64.compare i j <> 0 then "true" else "false"); typ = Tbool}
+          else if op = Lte then {desc = Tvar (if Int64.compare i j <= 0 then "true" else "false"); typ = Tbool}
+          else if op = Lt  then {desc = Tvar (if Int64.compare i j <  0 then "true" else "false"); typ = Tbool}
+          else if op = Gte then {desc = Tvar (if Int64.compare i j >= 0 then "true" else "false"); typ = Tbool}
+          else                  {desc = Tvar (if Int64.compare i j >  0 then "true" else "false"); typ = Tbool}
         | Tvar v1, Tvar v2 when (v1 = "true" || v1 = "false") &&
                                 (v2 = "true" || v2 = "false") &&
                                 (op = Eq || op = Neq) -> 
@@ -291,9 +320,9 @@ and typing_expr env (e: expr) =
       | Add | Sub | Mul -> begin
         match e1.desc, e2.desc with
         | Tconst i, Tconst j ->
-          if      op = Add then {desc = Tconst (i+j); typ = Tint}
-          else if op = Sub then {desc = Tconst (i-j); typ = Tint}
-          else                  {desc = Tconst (i*j); typ = Tint}
+          if      op = Add then {desc = Tconst (Int64.add i j); typ = Tint}
+          else if op = Sub then {desc = Tconst (Int64.sub i j); typ = Tint}
+          else                  {desc = Tconst (Int64.mul i j); typ = Tint}
         | _ -> 
           if     (e1.typ = Ti64 && e2.typ = Tint) ||
                  (e1.typ = Tint && e2.typ = Ti64) ||
@@ -301,16 +330,16 @@ and typing_expr env (e: expr) =
             {desc = Tbinop (op, e1, e2); typ = Ti64}
           else if(e1.typ = Tu64 && e2.typ = Tint) then begin
             match e2.desc with
-            | Tconst i when i < 0 ->
+            | Tconst i when Int64.compare i 0L < 0 ->
               raise (Typing_error "tried applying a binary operator on an unsigned int value and a negative int literal")
             | _ ->
               {desc = Tbinop (op, e1, e2); typ = Tu64}
           end
           else if (e1.typ = Tint && e2.typ = Tu64) then begin
             match e1.desc with
-            | Tconst i when i < 0 ->
+            | Tconst i when Int64.compare i 0L < 0 ->
               raise (Typing_error "tried applying a binary operator on an unsigned int value and a negative int literal")
-            | Tconst i when i = 0 && op = Sub ->
+            | Tconst i when i = 0L && op = Sub ->
               raise (Typing_error "tried negating an unsigned int value")
             | _ ->
               {desc = Tbinop (op, e1, e2); typ = Tu64}
@@ -361,7 +390,7 @@ and typing_stmt env can_break return_type (s:stmt)=
     else
       let e = typing_expr env e in begin
       match e.desc with
-      | Tconst i when i < 0 && return_type = Tu64 ->
+      | Tconst i when Int64.compare i 0L < 0 && return_type = Tu64 ->
         raise (Typing_error "tried to return a negative integer in a function whose return type is u64")
       | _ -> 
         if e.typ = Tnoreturn then
@@ -379,7 +408,7 @@ and typing_stmt env can_break return_type (s:stmt)=
       if e.typ = Tnoreturn then
         raise (Typing_error "tried setting a variable to an expression with type noreturn");
       match e.desc with
-      | Tconst i when i<0 && typ=Tu64 ->
+      | Tconst i when Int64.compare i 0L < 0 && typ=Tu64 ->
         raise (Typing_error "tried to initalise an unsigned int to a negative value")
       | _ ->
         if compatible typ e.typ then
@@ -396,7 +425,7 @@ and typing_stmt env can_break return_type (s:stmt)=
       if e.typ = Tnoreturn then
         raise (Typing_error "tried setting a variable to an expression with type noreturn");
       match e.desc with
-      | Tconst i when i<0 && typ=Tu64 ->
+      | Tconst i when Int64.compare i 0L < 0 && typ=Tu64 ->
         raise (Typing_error "tried to initalise an unsigned int to a negative value")
       | _ ->
         if compatible typ e.typ then
@@ -445,7 +474,7 @@ and typing_stmt env can_break return_type (s:stmt)=
         if e.typ = Tnoreturn then
           raise (Typing_error "tried setting a variable to an expression with type noreturn");
         match e.desc with
-        | Tconst i when i < 0 && v.typ = Tu64 ->
+        | Tconst i when Int64.compare i 0L < 0 && v.typ = Tu64 ->
           raise (Typing_error "tried setting an unsigned int variable to a negative int litteral")
         | _ ->
           if compatible v.typ e.typ then env, Tset (name, e)
@@ -453,6 +482,10 @@ and typing_stmt env can_break return_type (s:stmt)=
       ) else raise (Typing_error "tried modifying a constant")
     end
   end
-  | Sprint (s, args) -> env, Tprint (s,List.map (typing_expr env) args)
+  | Sprint (s, args) -> begin
+    let args = (List.map (typing_expr env) args) in
+    check_print_args s args;
+    env, Tprint (s,args)
+  end
 
 

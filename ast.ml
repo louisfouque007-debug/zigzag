@@ -4,12 +4,14 @@
 type binop = Eq | Neq | Lt | Lte | Gt | Gte | Add | Sub | Mul | And | Or
 
 type expr =
-  | Econst of int
+  | Econst of Int64.t
   | Evar   of string 
   | Ebinop of binop * expr * expr
   | Enot   of expr 
   | Ecall  of string * expr list
   | Eunreachable
+
+type pos = Lexing.position * Lexing.position
 
 type stmt =
   | Sexpr     of expr 

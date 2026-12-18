@@ -29,28 +29,30 @@
     let n = String.length s in
     assert (n >= 1);
     let i = ref 0 in
-    let acc = ref 0 in
+    let acc = ref 0L in
     let negative = if s.[0] = '-' then (incr i; true) else false in
     let hex = if (!i + 2 < n && s.[!i] = '0' && s.[!i + 1] = 'x') then (i := !i + 2; true) else false in
     while !i < n do
       if s.[!i] <> '_' then (
-        acc := (if hex then 16 else 10) * !acc +
-          if Char.code s.[!i] <= 57 then
-            Char.code s.[!i] - 48
-          else if Char.code s.[!i] <= 90 then
-            Char.code s.[!i] - 65
-          else Char.code s.[!i] - 97 );
+        acc := Int64.mul !acc (if hex then 16L else 10L);
+        acc := Int64.add !acc
+                         (if Char.code s.[!i] <= 57 then
+                            Int64.of_int (Char.code s.[!i] - 48)
+                          else if Char.code s.[!i] <= 90 then
+                            Int64.of_int (Char.code s.[!i] - 65)
+                          else
+                            Int64.of_int (Char.code s.[!i] - 97 )));
       incr i
     done;
-    if negative then (- !acc) else !acc
+    if negative then (Int64.neg !acc) else !acc
 
   let string_of_list l = 
     let n = List.length l in
     let arr = Array.make n '\x00' in
     let rec fill_arr i = function
       |  [] -> ()
-      | c::q -> arr.(i) <- c; fill_arr (i-1) q
-    in fill_arr (n-1) l;
+      | c::q -> arr.(i) <- c; fill_arr (i+1) q
+    in fill_arr 0 l;
     String.init n (fun i -> arr.(i))
 }
 

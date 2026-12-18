@@ -11,7 +11,7 @@
 %token EOF
 %token IF ELSE WHILE BREAK CONTINUE DEFER
 %token CONST VAR FN PUB RETURN UNREACHABLE
-%token <int> INT
+%token <Int64.t> INT
 %token <string> STRING
 %token <string> IDENT
 %token <string> BUILTIN
@@ -104,7 +104,7 @@ expr:
   | EXCLAMATION; op=expr
     { Enot op }
   | MINUS; op=expr
-    %prec unary_minus { Ebinop (Sub, Econst 0, op) }
+    %prec unary_minus { Ebinop (Sub, Econst 0L, op) }
   | op1=expr; IS_EQUAL; op2=expr
     { Ebinop (Eq, op1, op2) }
   | op1=expr; IS_NEQUAL; op2=expr
